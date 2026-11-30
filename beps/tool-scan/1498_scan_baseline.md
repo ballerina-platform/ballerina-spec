@@ -132,6 +132,8 @@ The fingerprint hashes four inputs.
 
 The path is relative to the package root, not to the project as in the SARIF report, so a package scanned alone and the same package scanned as part of a workspace give the same fingerprints.
 
+A single `.bal` file has no `Ballerina.toml` and no package root. For its findings, the package is the empty string and the file path is the name of the file alone, such as `main.bal`, whatever directory it is scanned from. So the same file gives the same fingerprints on every machine and from every working directory.
+
 The rule ID and the path are also in every SARIF result, so a result management system that combines the fingerprint with them, as §3.27.17 allows, gets them twice. That is harmless. Keeping them in the value lets the scan tool match on the value alone.
 
 **Flagged line.** Take the tokens of the file's syntax tree whose text overlaps the line on which the flagged range starts, in source order, and join their text with one space (U+0020) between them. The text of a token doesn't include its minutiae, so the source's whitespace, comments and a byte order mark are left out. The text of the tokens is used as written, so string contents keep their spaces.
@@ -239,9 +241,9 @@ The rules are as follows.
 3. **Pruning only removes.** `--prune-baseline` removes the stale entries in the scope of the run, as defined in [matching](#matching). It rewrites the matched entries with the current value of the finding each matches. When its scope holds every entry of the file, it also writes them with the current fingerprint version, so it migrates a baseline to a new version without accepting anything new, as described in [fingerprint versions in the file](#fingerprint-versions-in-the-file). It reports the gate on new findings as a normal scan does.
 4. **No path.** `--create-baseline` or `--prune-baseline` without `[baseline] path` or `--baseline-path` is a usage error (exit code `2`) that says how to set one.
 5. **Missing file.** A configured baseline file that doesn't exist is a configuration error (exit code `1`), so a typo in the path doesn't turn the baseline off. A `--baseline-path` file that doesn't exist is a usage error (exit code `2`). With `--create-baseline`, neither is an error: the file is created, at either path.
-6. **Conflicting options.** `--create-baseline`, `--prune-baseline` and `--ignore-baseline` can't be combined. Each pair is a usage error (exit code `2`). `--baseline-path` can be combined with any one of them.
+6. **Conflicting options.** `--create-baseline`, `--prune-baseline` and `--ignore-baseline` can't be combined. Each pair is a usage error (exit code `2`). `--baseline-path` can be combined with any one of them. `--create-baseline` or `--prune-baseline` with `--platform-triggered` is also a usage error (exit code `2`), since a platform-triggered scan doesn't use the baseline, as rule 8 says.
 7. **Ignoring reads nothing.** `--ignore-baseline` doesn't read or validate the file, so a missing or broken baseline can't block a run that is meant to ignore it.
-8. **Platform-triggered scans.** With `--platform-triggered`, the baseline is ignored without a warning, since the platform tracks new code itself.
+8. **Platform-triggered scans.** With `--platform-triggered`, the baseline isn't read and is ignored without a warning, since the platform tracks new code itself. `--ignore-baseline` and `--baseline-path` are accepted and have no effect. `--create-baseline` and `--prune-baseline` are usage errors, as rule 6 says, so a write isn't silently skipped.
 9. **Severity.** Findings of every severity can be baselined. The summary counts the baselined findings by severity, so they stay visible. A severity above which findings can't be baselined is [future work](#future-work).
 10. **Writes keep what wasn't scanned.** `--create-baseline` and `--prune-baseline` change only the entries in the [scope](#scope-of-a-run) of the run, and keep every other entry as it is.
 11. **Stale entries fail an active gate.** When the package has a gate, as set by `--fail-on-severity`, `--fail-on-count` or the `[gate]` table of [proposal 1497](1497_scan_exit_codes.md#gate), a stale entry in the scope of the run trips it, as described in [stale entries](#stale-entries). When no gate is set, a stale entry is only a warning. There is no separate setting for this.
@@ -402,14 +404,14 @@ The baseline is applied after the suppressions and before the gate.
 
 #### Stale entries
 
-An entry in the [scope](#scope-of-a-run) of the run that matches no finding, as defined in [matching](#matching), is stale. Its finding was fixed, or its flagged line was edited. A stale entry left in the file is a credit: if the same line comes back later, through a revert or a copy of the old code, it matches the entry, is reported as `unchanged`, and passes the gate. For a rule such as a hardcoded secret, that is the case that matters most. So stale entries are handled by whether the package has a gate.
+An entry in the [scope](#scope-of-a-run) of the run that matches no finding, as defined in [matching](#matching), is stale. Its finding was fixed, its flagged line was edited, or the finding was suppressed with `@scan:Suppress`, since matching uses only unsuppressed findings. A stale entry left in the file is a credit: if the same line comes back later, through a revert or a copy of the old code, it matches the entry, is reported as `unchanged`, and passes the gate. For a rule such as a hardcoded secret, that is the case that matters most. So stale entries are handled by whether the package has a gate.
 
 | Gate of the package | Stale entries in the scope |
 | --- | --- |
-| Not set, or `--fail-on-severity=NONE` | One warning. The exit code isn't changed |
-| Set, through `--fail-on-severity`, `--fail-on-count` or `[gate]` | The gate is tripped, with exit code `1` |
+| Not set, or turned off with `NONE` as the severity, whatever the count | One warning. The exit code isn't changed |
+| Set, through `--fail-on-severity`, `--fail-on-count` or `[gate]`, with a severity other than `NONE` | The gate is tripped, with exit code `1` |
 
-A gate that is set fails on any stale entry in the scope, whatever its `failOnSeverity` and `failOnCount`. The severity and the count select which findings may be new; they don't allow the baseline to keep entries for findings that are gone. So with a gate, the baseline can only shrink, and the commit that fixes a finding also removes its entry.
+A severity of `NONE`, from `--fail-on-severity` or `[gate]`, turns the gate off whatever the count, as in [proposal 1497](1497_scan_exit_codes.md#gate), so `--fail-on-severity=NONE --fail-on-count=1` only warns on stale entries. A gate that is set fails on any stale entry in the scope, whatever its severity and count. The severity and the count select which findings may be new; they don't allow the baseline to keep entries for findings that are gone. So with a gate, the baseline can only shrink, and the commit that fixes a finding also removes its entry.
 
 The gate isn't tripped by stale entries with `--prune-baseline`, which removes them in the same run, or with `--create-baseline`, which never trips the gate. `--ignore-baseline` and `--platform-triggered` don't read the baseline, so they have no stale entries.
 
@@ -419,10 +421,10 @@ Without a gate, the scan writes one warning.
 bal scan: warning: 5 baseline entries match no finding; run 'bal scan --prune-baseline' to remove them
 ```
 
-With a gate, the scan writes the error last on standard error, after the summary, as the gate error of [proposal 1497](1497_scan_exit_codes.md#gate). It says why the gate failed, how to fix it, and lists each stale entry with its rule, file and snippet, so the reviewer can see which findings were fixed.
+With a gate, the scan writes the error last on standard error, after the summary, as the gate error of [proposal 1497](1497_scan_exit_codes.md#gate). It says why the gate failed, how to fix it, and lists each stale entry with its rule, file and snippet, so the reviewer can see which findings no longer match.
 
 ```
-bal scan: error: 5 baseline entries match no finding; the fixed findings must be removed from the baseline, or they will be accepted if they come back. Run 'bal scan --prune-baseline' and commit the updated baseline to pass the gate
+bal scan: error: 5 baseline entries match no finding; their findings were fixed, edited or suppressed. Remove the entries, or the findings will be accepted if they come back. Run 'bal scan --prune-baseline' and commit the updated baseline to pass the gate
   scan-baseline.json: stale: ballerina:13  modules/db/client.bal  string password = "***";
   ...
 $ echo $?
@@ -442,7 +444,7 @@ pkg-b: error: 3 baseline entries match no finding; run 'bal scan --prune-baselin
 Baselines aren't supported on a single `.bal` file. A single file has no `Scan.toml`, so there is no `[baseline]` table to configure, and it has no package of its own to record in an entry.
 
 - `--create-baseline`, `--prune-baseline`, `--ignore-baseline` and `--baseline-path` on a single file are each a usage error (exit code `2`) that says baselines need a Ballerina package.
-- The findings of a single file still carry `ballerinaScanHash/v1` in `partialFingerprints`, in SARIF and in `scan_results.json`, so a platform can still track them. No result carries `baselineState`.
+- The findings of a single file still carry `ballerinaScanHash/v1` in `partialFingerprints`, in SARIF and in `scan_results.json`, so a platform can still track them. The package and file path inputs are set as described in [`ballerinaScanHash/v1`](#ballerinascanhashv1). No result carries `baselineState`.
 - The gate of [proposal 1497](1497_scan_exit_codes.md#gate) works on a single file as it does without a baseline, counting every unsuppressed finding.
 
 #### Workspaces
@@ -453,7 +455,7 @@ There is one baseline for each `Scan.toml`. A package uses the baseline of the `
 
 The baseline adds three steps to the [execution order of proposal 1497](1497_scan_exit_codes.md#execution-order).
 
-- In step 4, preparing each package, load and validate its baseline. Fails with `1` on a missing or invalid file. On a single-file project, any baseline option fails earlier, as a usage error with `2`.
+- In step 4, preparing each package, load and validate its baseline, except with `--ignore-baseline` or `--platform-triggered`, which don't read it. A missing configured file fails with `1`, and a missing `--baseline-path` file with `2`, as in rule 5; with `--create-baseline`, a missing file isn't an error. An invalid file fails with `1`. On a single-file project, any baseline option fails earlier, as a usage error with `2`, as does `--create-baseline` or `--prune-baseline` with `--platform-triggered`.
 - At the end of step 6, after the analysis and before rule selection and suppressions are applied, compute the fingerprints and occurrence numbers of every finding.
 - After step 7, applying the rule selection and the suppressions, match the unsuppressed findings against the baseline and, with `--create-baseline` or `--prune-baseline`, write the entries in the scope of the run. A workspace baseline is written once, after every package that uses it has been scanned. Fails with `1` when the file can't be written.
 - In step 10, evaluating the gate, a package with a gate also fails on its stale entries in the scope, as described in [stale entries](#stale-entries).
@@ -512,13 +514,13 @@ The cost is that a consumer can't loosen the match, for example to match a findi
 - **Determinism.** Two runs on the same code give identical reports, on Windows and Linux.
 - **Plugins.** A finding from an external plugin gets a fingerprint.
 - **SARIF.** Every result has `partialFingerprints` with the key `ballerinaScanHash/v1`, and none has `fingerprints`. `baselineState` is on every result or none, in SARIF and in JSON.
-- **Baseline commands.** `--create-baseline` writes every unsuppressed finding, reports each as `unchanged` and exits with `0` with a gate set; `--prune-baseline` removes stale entries, migrates an earlier version and never adds an entry; both keep the entries of rules excluded from the run and of workspace packages not scanned; a scoped write to a file of an earlier version keeps that version for every entry, and an unscoped prune migrates it; `--ignore-baseline` reports everything and doesn't read a missing or broken file; `--baseline-path` works with each mode; each conflicting pair and a missing path are usage errors.
+- **Baseline commands.** `--create-baseline` writes every unsuppressed finding, reports each as `unchanged` and exits with `0` with a gate set; `--prune-baseline` removes stale entries, migrates an earlier version and never adds an entry; both keep the entries of rules excluded from the run and of workspace packages not scanned; a scoped write to a file of an earlier version keeps that version for every entry, and an unscoped prune migrates it; `--ignore-baseline` reports everything and doesn't read a missing or broken file; `--baseline-path` works with each mode; each conflicting pair, `--create-baseline` or `--prune-baseline` with `--platform-triggered`, and a missing path are usage errors; `--platform-triggered` doesn't read a missing or broken file.
 - **Matching.** Fewer, as many and more identical findings than baselined entries for one hash, a new identical finding added above a baselined one, a suppressed identical finding removed before a baselined one, one identical finding removed and another added in the same change, reported as `unchanged`, and a suppressed finding with and without `--ignore-suppressions`.
 - **Snippets.** String, string template, numeric and byte array literals are redacted in the written snippet, and the fingerprint is unchanged by the redaction.
 - **Files.** A missing configured file, a missing `--baseline-path` file, invalid JSON, an unknown version and an unsupported fingerprint version, each with its exit code and diagnostic. The written file is in a stable order and unchanged by a rerun.
 - **Results.** Console, summary, JSON, SARIF, HTML report and platforms, as listed in [results](#results).
-- **Stale entries.** Without a gate, and with `--fail-on-severity=NONE`, stale entries give a warning and exit with `0`. With a gate set on the command line or in `[gate]`, a single stale entry exits with `1` and prints the error with `--prune-baseline`, whatever the severity and count, and the error lists each entry. A fixed finding that comes back after its entry is pruned is `new`. Stale entries outside the scope of a filtered run, or of another workspace package, don't trip the gate. `--prune-baseline` and `--create-baseline` don't fail on them. In a workspace, a package with only stale entries is reported as a failing package.
-- **Single-file projects.** Each baseline option on a single file is a usage error with `2`, and its findings still carry fingerprints and no `baselineState`.
+- **Stale entries.** Without a gate, and with `NONE` as the severity, with or without `--fail-on-count` and from the command line or `[gate]`, stale entries give a warning and exit with `0`. A stale entry left by suppressing a baselined finding is reported as stale. With a gate set on the command line or in `[gate]`, a single stale entry exits with `1` and prints the error with `--prune-baseline`, whatever the severity and count, and the error lists each entry. A fixed finding that comes back after its entry is pruned is `new`. Stale entries outside the scope of a filtered run, or of another workspace package, don't trip the gate. `--prune-baseline` and `--create-baseline` don't fail on them. In a workspace, a package with only stale entries is reported as a failing package.
+- **Single-file projects.** Each baseline option on a single file is a usage error with `2`, and its findings still carry fingerprints and no `baselineState`. The same file scanned from different directories gives the same fingerprints.
 - **Workspaces.** A workspace baseline and a package baseline, the same file path in two packages, and each package gated on its own new findings.
 
 ## Risks and Assumptions
