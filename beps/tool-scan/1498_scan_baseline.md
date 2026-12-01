@@ -132,7 +132,7 @@ The fingerprint hashes four inputs.
 
 The path is relative to the package root, not to the project as in the SARIF report, so a package scanned alone and the same package scanned as part of a workspace give the same fingerprints.
 
-A single `.bal` file has no `Ballerina.toml` and no package root. For its findings, the package is the empty string and the file path is the name of the file alone, such as `main.bal`, whatever directory it is scanned from. So the same file gives the same fingerprints on every machine and from every working directory.
+A single `.bal` file has no `Ballerina.toml` and no package root. For its findings, the package is the empty string and the file path is the name of the file alone, such as `main.bal`, whatever directory it is scanned from. So the same file gives the same fingerprints on every machine and from every working directory. The cost is that two single files with the same name in different directories, such as `a/main.bal` and `b/main.bal`, give the same fingerprint for the same finding on the same line text. The scan tool never matches these fingerprints, since baselines aren't supported on a single file, so this only affects a platform that tracks them. Such a platform can't tell the two files apart by fingerprint alone, and must keep the results of each file's scans separate.
 
 The rule ID and the path are also in every SARIF result, so a result management system that combines the fingerprint with them, as §3.27.17 allows, gets them twice. That is harmless. Keeping them in the value lets the scan tool match on the value alone.
 
