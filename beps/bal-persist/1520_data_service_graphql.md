@@ -1359,6 +1359,14 @@ The duplicated provider handling uses the same `ballerina/http` listener auth ha
   answers a `contextInit` auth error.
 - **To-many relations cost one query per record,** as in #1503, bounded by the page size and the
   query complexity.
+- **To-one relations in a mutation show the end of the document.** `ballerina/graphql` resolves
+  a field read through a dataloader only after every root field of the mutation has run, so a
+  to-one relation selected by one mutation shows the related record as later mutations in the
+  same document left it, while its other fields show the state after its own mutation. Nothing
+  is written wrongly; a client that needs each result as of its own mutation sends the
+  mutations in separate requests. This holds until `ballerina/graphql` completes each root
+  field of a mutation before the next
+  ([ballerina-library#9893](https://github.com/ballerina-platform/ballerina-library/issues/9893)).
 - **Lost updates.** As in #1503, there is no optimistic concurrency control.
 
 ## Dependencies
