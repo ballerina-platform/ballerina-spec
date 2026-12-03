@@ -482,7 +482,7 @@ their position in the model; their diagnostic codes are left to the implementati
 | A duplicate operation | error | `duplicate operation '<value>' in the @dataservice:Expose annotation of the entity '<Entity>'. Remove the duplicate.` |
 | An empty scope or one with whitespace, counting an escape such as `\t` | error | `invalid scope '<value>' in the @dataservice:Expose annotation of the entity '<Entity>'. A scope must be a non-empty string without whitespace.` |
 | Scopes for an action that is not enabled | error | `the @dataservice:Expose annotation of the entity '<Entity>' sets scopes for '<action>', which is not in 'operations'. Add it to 'operations', or remove its scopes.` |
-| `operations` or `scopes` not written inline, such as a constant | error | `'<operations|scopes>' in the @dataservice:Expose annotation of the entity '<Entity>' must list its values inline. Replace '<value>' with the values it stands for.` |
+| `operations` or `scopes` not written inline, such as a constant | error | `'<operations\|scopes>' in the @dataservice:Expose annotation of the entity '<Entity>' must list its values inline. Replace '<value>' with the values it stands for.` |
 | A scope that is not a string literal | error | `the scope '<value>' in the @dataservice:Expose annotation of the entity '<Entity>' is not a string literal. Write the scope as a string literal.` |
 | `scopes` set while `options.dataservice.auth` is not `true` | warning | `the @dataservice:Expose annotation of the entity '<Entity>' sets scopes, but 'options.dataservice.auth' is not true. Set it to true, or remove the scopes.` |
 | Annotations without `options.dataservice` | warning | `the model has @dataservice:Expose annotations, but no data service is generated. Set 'options.dataservice.protocol' in the [[tool.persist]] entry to generate one.` |
@@ -658,6 +658,9 @@ clients.
   sets no field. [Auth](#auth) says how the caller is checked.
 - **Patch and delete without `read`:** when the entity does not allow `read`, patch and delete
   return no record.
+- **Create without `read`:** when the entity does not allow `read`, create returns the created
+  record to the caller who created it. No caller can read the entity, so there is no read
+  permission to check, and the record holds what the caller sent and the values generated for it.
 - **Update not read back:** when the persist client saves an update but cannot read the record
   back, it returns `persist:ReadBackError`. Patch then returns no record, because the update
   succeeded, and the error is logged.
@@ -941,7 +944,7 @@ related record ([ballerina-library#9375](https://github.com/ballerina-platform/b
 | Read | Queries |
 |---|---|
 | Get related | One get many on the related entity, filtered by the foreign key, plus one get one when the record itself must be checked |
-| A to-one relation in `fields` | One per page: the related records whose key is any of the page's foreign key values |
+| A to-one relation in `fields` | One per page: the related records linked to any record of the page, whichever entity holds the foreign key |
 | A to-many relation in `fields` | One per record of the page: the related records whose foreign key is the record's key, limited to `dataserviceConfig.pageSize + 1` rows in key order |
 
 A composite key matches as `or` over the key tuples, which the filter tree represents even
@@ -1106,8 +1109,8 @@ type Employee record {| ... |};
 ```
 
 Scopes are per action, not per operation, for the same reason as actions: a scope is a
-capability, and every operation of an action uses the same capability. Patch and delete return
-the changed record without a `read` scope; see [Results](#results).
+capability, and every operation of an action uses the same capability. Create, patch and delete
+return the record only to a caller who is also allowed to read the entity; see [Results](#results).
 
 ### Constraints
 
@@ -1324,10 +1327,10 @@ within a major version of the libraries, apart from additions to the list envelo
 
 ### Implementation scope
 
-| Implemented with this proposal and #1513 | Designed, not implemented |
+| Implemented with this proposal, #1513 and #1520 | Designed, not implemented |
 |---|---|
 | `ballerina/dataservice`: `Operation`, `ExposeConfig`, `Expose`, `ErrorCode`, `DataserviceError`, the persist error mapping, the date, time and `byte[]` conversions, the [query options](#query-options), relation reads, `Scopes`, the [field rules](#field-rules) `ReadOnly`, `Immutable` and `Internal`, and the compiler plugin | |
-| `ballerina/dataservice.http`, as #1513 defines it | `EXECUTE`, which is not a member of `Operation` until custom operations are proposed |
+| `ballerina/dataservice.http`, as #1513 defines it, and `ballerina/dataservice.graphql`, as #1520 defines it | `EXECUTE`, which is not a member of `Operation` until custom operations are proposed |
 | persist-tools: `options.dataservice` with `protocol = "http"` or `"graphql"` and `auth`, the CLI flags, validation, and generation of the HTTP and GraphQL services with their documentation | The `mcp`, `odata` and `soap` protocol values, which are errors |
 | | Everything in the [Roadmap](#roadmap) |
 
@@ -1335,8 +1338,8 @@ End-to-end behaviour tests live in persist-tools, which generates the service. T
 test their own functions and the compiler plugin.
 
 The releases go in this order: `ballerinax/persist.sql`, with the offset clause and the limit
-fix of #1515, then `ballerina/dataservice`, then `ballerina/dataservice.http`, then
-persist-tools. The generated package depends on those minimum versions.
+fix of #1515, then `ballerina/dataservice`, then `ballerina/dataservice.http` and
+`ballerina/dataservice.graphql`, then persist-tools. The generated package depends on those minimum versions.
 
 ## Alternatives
 
