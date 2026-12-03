@@ -3,7 +3,7 @@
 - Author: @niveathika
 - Reviewers:
 - Created: 2026-10-25
-- Updated: 2026-10-26
+- Updated: 2026-12-03
 - Issue: [#1515](https://github.com/ballerina-platform/ballerina-spec/issues/1515)
 - Status: Submitted
 
@@ -171,7 +171,8 @@ for "all remaining rows".
 
 MSSQL has no `LIMIT`, so a limit alone is written as `OFFSET 0 ROWS FETCH NEXT n ROWS ONLY`.
 `OFFSET … FETCH` needs an `ORDER BY`. Without `orderByClause`, the client adds
-`ORDER BY (SELECT NULL)` in each MSSQL form, which keeps the database's order.
+`ORDER BY (SELECT NULL)` in each MSSQL form, which satisfies the syntax but defines no order;
+see [Risks and assumptions](#risks-and-assumptions).
 
 The datastore's syntax is a new field of `DataSourceSpecifics`, with a default so existing
 values keep the current behaviour:
@@ -253,8 +254,8 @@ Compiler plugin:
 - Offset pages shift when rows before them are inserted or deleted, and a large offset makes
   the database read and discard every skipped row. Cursor paging avoids both; the
   documentation says so.
-- On MSSQL, `ORDER BY (SELECT NULL)` keeps whatever order the database reads in, which can
-  change between queries. A stable page needs an `order by` on a unique key, as on every other
+- On MSSQL, `ORDER BY (SELECT NULL)` defines no order, so the rows of a page can change
+  between queries. A stable page needs an `order by` on a unique key, as on every other
   datastore.
 
 ## Dependencies
