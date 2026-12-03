@@ -3,7 +3,7 @@
 - Author: @niveathika
 - Reviewers: 
 - Created: 2026-11-10
-- Updated: 2026-11-17
+- Updated: 2026-12-03
 - Issue: [#1520](https://github.com/ballerina-platform/ballerina-spec/issues/1520)
 - Status: Draft
 
@@ -235,8 +235,8 @@ isolated function dataserviceInitContext(http:RequestContext requestContext, htt
 - **Validation:** `validation: false` turns off `ballerina/graphql`'s constraint validation,
   because the service checks the model's constraints itself; see [Constraints](#constraints).
 - **One query field at least:** a GraphQL schema needs a query type, so a service in which no
-  entity allows `read` cannot be generated. The persist tool reports it as an error, with the
-  other GraphQL checks of #1503.
+  entity allows `read` cannot be generated. The persist tool reports it as an error; see
+  [Persist tool checks](#persist-tool-checks).
 
 #### GraphiQL
 
@@ -286,7 +286,7 @@ For an entity `Employee` whose collection name is `employees`, with key `id`:
   many add `List`: `equipmentList` and `createEquipmentList`, while get one and create one are
   `equipment` and `createEquipment`.
 - **Unique names:** two root fields with the same name, from two entities, are an error of the
-  persist tool, as #1503 gives.
+  persist tool; see [Persist tool checks](#persist-tool-checks).
 - **Order:** root fields are in model order, and within an entity, get many and get one in the
   query type, then create one, create many, update and delete in the mutation type.
 
@@ -352,10 +352,14 @@ A schema whose entities allow no `create`, `update` or `delete` has no mutation 
 - **Key text:** in error messages, a key value is written with Ballerina's `toString`, and a
   composite key as its values joined by `/`, as in #1503.
 - **Key names:** a key field is a parameter of the resolvers that take a key, so it cannot be
-  named `input`, which is the argument of patch, or as a parameter or variable of the generated
-  resolvers. The implementation lists the names, as #1513 does, and the persist tool reports
-  such a key as an error, as #1503 gives. `pull` leaves such an entity unannotated, with
-  #1503's warning.
+  named as another of their parameters or variables: `input`, the argument of patch, `field`,
+  and `broken`, `converted`, `created`, `ctx`, `entries`, `entry`, `err`, `fields`, `filter`,
+  `forbidden`, `hasMore`, `i`, `include`, `included`, `includedMore`, `includedRows`,
+  `invalidFields`, `invalidKey`, `item`, `itemKey`, `itemPayload`, `items`, `key`, `keyValues`,
+  `keys`, `next`, `offset`, `partial`, `partials`, `payload`, `query`, `readable`, `related`,
+  `row`, `rows`, `size`, `sort`, `sources`, `stored`, `tooMany`, `value` and `values`. The persist
+  tool reports such a key as an error, and `pull` leaves such an entity unannotated, with
+  #1503's messages.
 
 ### Types
 
@@ -1079,6 +1083,26 @@ GraphQL names allow only letters, digits and `_`, so #1503's `$` reservation bec
   generated, such as `IntFilter` for `Int`, is reported by the persist tool, as is a model enum
   whose generated `<Enum>Filter` would clash with another type, and two enums with one filter
   name. `pull` does not expose an entity for which one of their names would be generated.
+
+### Persist tool checks
+
+Besides the checks of #1503, the persist tool makes these for `protocol = "graphql"`. Each is an
+error of the command or the build, except the `pull` skip, which is a warning:
+
+| Check | Message |
+|---|---|
+| At least one exposed entity allows `read`, since a GraphQL schema needs a query field | `a GraphQL data service needs at least one entity that allows 'read'. Add dataservice:READ to the 'operations' of an entity.` |
+| No two entities map to the same root field | `the entities '<Entity>' and '<Entity>' map to the same GraphQL field '<field>'. Rename one of them, or remove its @dataservice:Expose annotation.` |
+| No exposed field's name starts with `_`; see [Reserved names](#reserved-names) | `the field '<field>' of the entity '<Entity>' starts with '_', which the GraphQL data service reserves. Rename the field, or mark it @dataservice:Internal.` |
+| Every exposed entity and field name is a GraphQL name | `the name '<name>' of the entity '<Entity>' is not a valid GraphQL name. Rename it, or mark the field @dataservice:Internal.` |
+| No model entity or enum has the name of a type of `ballerina/dataservice.graphql`, or of an enum's `<Enum>Filter` or `<Enum>NullableFilter` | `the type '<name>' clashes with a type of the GraphQL data service. Rename it.` |
+| No exposed entity generates a type of `ballerina/dataservice.graphql` | `the data service generates the type '<Type>' for the entity '<Entity>', and ballerina/dataservice.graphql has a type of that name. Rename the entity, or remove the @dataservice:Expose annotation of '<Entity>'.` |
+| No `<Enum>Filter` has the name of a type generated for an entity | `the filter '<Filter>' of the enum '<Enum>' has the name of a type that the data service generates for the entity '<Entity>'. Rename one of them.` |
+| No `<Enum>Filter` has the name of a type of `ballerina/dataservice.graphql` | `the filter '<Filter>' of the enum '<Enum>' has the name of a type of ballerina/dataservice.graphql. Rename the enum.` |
+| No two enums generate one filter | `the filter '<Filter>' is generated for both the enum '<Enum>' and the enum '<Enum>'. Rename one of them.` |
+| An entity with `<Entity>Unset` has no field named `unset`, which its update input holds | `the field 'unset' of the entity '<Entity>' clashes with the field of its update input that names the fields to set to null. Rename the field.` |
+| `pull` skips an entity that would generate a type of `ballerina/dataservice.graphql` | `the entity '<Entity>' of the table '<table>' would generate the type '<Type>', which ballerina/dataservice.graphql has, so it is not exposed.` |
+| `--expose-tables` names a table that would generate a type of `ballerina/dataservice.graphql` | `the table '<table>' in '--expose-tables' would generate the type '<Type>', which ballerina/dataservice.graphql has. Remove the table from '--expose-tables'.` |
 
 ### Generated code
 
