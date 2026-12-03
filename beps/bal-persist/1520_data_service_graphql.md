@@ -320,8 +320,10 @@ For an entity `Employee` whose collection name is `employees`, with key `id`:
   [Alternatives](#alternatives).
 - **A missing record** in patch or delete is answered with `null` and `NOT_FOUND`.
 - **An empty patch,** `input: {}`, changes nothing, as #1503 defines. It reads the record as get
-  one does when the record would be returned, and returns `true` without reading otherwise.
-  Neither calls the persist client's update. A missing record is `NOT_FOUND`, as for any patch.
+  one does when the record would be returned, so a missing record is then `NOT_FOUND`.
+  Otherwise it does not read, as #1503 defines, and returns `true`, or `null` to a caller who
+  may not read the entity, whether or not a record has the key. Neither calls the persist
+  client's update.
 - **Several mutations in one document** run one after the other, in document order, as GraphQL
   requires. Each runs in its own transaction, and one that fails does not undo the others.
 - **Get many without `sort`** returns records ordered by key, as #1503 defines.
@@ -408,7 +410,7 @@ input types. #1503 leaves type names to each protocol proposal.
 |---|---|---|
 | `int` | `Int` | A number. `ballerina/graphql` accepts and returns values beyond GraphQL's 32-bit `Int`, such as `9007199254740993`, unchanged |
 | `float` | `Float` | A number. A value that is not finite is answered with an error; see below |
-| `decimal` | `Decimal` | A number, the custom scalar that `ballerina/graphql` defines. A response holds the value at its column's scale, as the database returns it: persist's `DECIMAL(65,30)` gives `1.500000000000000000000000000000` for `1.50` |
+| `decimal` | `Decimal` | A number, the custom scalar that `ballerina/graphql` defines. A response holds the value at its column's scale, as the database returns it, up to the 34 significant digits a Ballerina `decimal` holds: persist's `DECIMAL(65,30)` gives `1.500000000000000000000000000000` for `1.50`, but `12345` cannot keep all 30 fractional zeros |
 | `string`, `boolean` | `String`, `Boolean` | |
 | an enum | the enum, with the member names as its values | The member name, such as `ACTIVE` |
 | `byte[]` | `String` | A base64 string (RFC 4648, standard alphabet, padded) |
@@ -520,7 +522,9 @@ As with `fields` in #1503, the record is read in full and then narrowed.
 
 #### Filter
 
-`<Entity>Filter` has one optional field per filterable entity field. Each is an input type of
+`<Entity>Filter` has one optional field per filterable entity field, which is every returned
+field except a `byte[]` field, since `byte[]` values cannot be compared; `<Entity>Sort` takes the
+same fields. Each is an input type of
 `ballerina/dataservice.graphql` that holds the operators of #1503 that the field's type allows,
 with values in the field's GraphQL form:
 
@@ -530,7 +534,7 @@ with values in the field's GraphQL form:
 | `StringFilter` | `string` | `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `anyOf`, `contains`, `startsWith` |
 | `BooleanFilter` | `boolean` | `eq`, `ne`, `anyOf` |
 | `DateFilter`, `TimeOfDayFilter`, `CivilFilter`, `UtcFilter` | `time:Date`, `time:TimeOfDay`, `time:Civil`, `time:Utc` | `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `anyOf`, with ISO 8601 strings |
-| `<Enum>Filter`, generated per model enum | an enum | `eq`, `ne`, `anyOf` |
+| `<Enum>Filter`, generated per model enum that a filterable field of a readable entity uses | an enum | `eq`, `ne`, `anyOf` |
 
 Each has a `Nullable` variant for a nullable field, such as `StringNullableFilter`, which adds
 `isNull`. The names follow Prisma's filter types.
@@ -651,7 +655,7 @@ one query per record that holds it:
 | Read | Queries |
 |---|---|
 | Get many or get one | One |
-| A to-one relation field | One per request for each such field: the related records whose key is any of the foreign key values of every record that selects it |
+| A to-one relation field | One for each such field per query, and per mutation field that selects it, since mutations run one after the other: the related records whose key is any of the foreign key values of every record that selects it |
 | A to-many relation field | One per record that selects it: the related records whose foreign key is the record's key, limited to `size + 1` rows |
 
 These are the costs that #1503 gives for a relation in `fields`.
@@ -773,7 +777,7 @@ builder's `<entity>_by_pk` answers it with `Could not find item with the given k
 
 ```json
 {
-  "errors": [{"message": "A record with the key '99' does not exist for the entity 'Employee'.", "locations": [{"line": 1, "column": 37}], "path": ["missing"]}],
+  "errors": [{"message": "A record with the key '99' does not exist for the entity 'Employee'.", "locations": [{"line": 1, "column": 37}], "path": ["missing"], "extensions": {"code": "NOT_FOUND"}}],
   "data": {"employee": {"id": 1, "name": "Ann"}, "missing": null}
 }
 ```
@@ -792,7 +796,8 @@ assignments:
   "errors": [{
     "message": "The caller holds no scope that the operation needs.",
     "locations": [{"line": 1, "column": 34}],
-    "path": ["assignments"]
+    "path": ["assignments"],
+    "extensions": {"code": "FORBIDDEN"}
   }],
   "data": {"departments": {"items": [{"name": "Research"}, {"name": "Sales"}]}, "assignments": null}
 }
@@ -857,12 +862,13 @@ service graphql:Service /graphql on dataserviceListener {
   nothing new.
 - **Relations:** a root field whose selection reads a relation calls
   `dsGraphql:checkRelationScopes` with the `graphql:Field` of the root field, before it reads,
-  as #1513 checks before existence. It walks the selection set, through fragments, and
-  answers `FORBIDDEN` for the first selected relation whose related entity's `read` scopes the
+  as #1513 checks before existence. It walks the selection set, through fragments, skipping a
+  field that `@skip` or `@include` leaves out, as GraphQL execution does, and answers `FORBIDDEN` for the first selected relation whose related entity's `read` scopes the
   caller holds none of, with #1503's message. One check covers every record of the page, so the
   response has one error, not one per record. A mutation that returns a record checks the
   entity's own `read` scopes for a selected relation too, since a caller with `create` alone
-  reads no relation.
+  reads no relation. A mutation makes this check before it writes, so a `FORBIDDEN` mutation
+  changes nothing.
 - **Create, patch and delete results:** with `read` allowed, create, patch and delete call
   `dsGraphql:hasScope` with the entity's `read` scopes, and return `null`, with no entry in
   `errors`, to a caller without one, as #1503 gives. Create still creates the records, and an
@@ -1075,8 +1081,9 @@ GraphQL names allow only letters, digits and `_`, so #1503's `$` reservation bec
   generated-type rule reserves for GraphQL, each only when it is generated. `OrderObject` is
   reserved next to an `Order` that allows `read` or `create`, and free next to an `Order` that
   only allows `update`. `OrderRelatedObject` is generated for `Order` as a relation target and is
-  also the `<Entity>Object` of an entity `OrderRelated`, so the two entities cannot both be
-  exposed. `pull` compares every name in the table.
+  also the `<Entity>Object` of an entity `OrderRelated`, so the two entities cannot both
+  generate it. An `OrderRelated` that only allows `update` generates no `OrderRelatedObject`, and
+  can be exposed next to `Order`. `pull` compares every name in the table.
 - **Library type names:** the input types and enums of `ballerina/dataservice.graphql`, such as
   `IntFilter` and `SortDirection`, are schema types of every service, so a model entity or enum
   with one of their names, or an exposed entity for which one of their names would be
@@ -1108,10 +1115,11 @@ error of the command or the build, except the `pull` skip, which is a warning:
 
 #### Files
 
-As in #1503: `dataservice.bal` holds the client, the listener, the service, the context
-function, the payload classes and the dataloader batch functions; `dataservice_types.bal`
-holds, per entity in model order, the related, list, input, filter and sort types, the entity
-description of #1513, and the conversion functions; `dataservice_config.bal` holds
+As in #1503: `dataservice.bal` holds the client, the listener, the service, the
+`dataserviceCreate<Entity>` functions, the context function and the dataloader batch functions;
+`dataservice_types.bal` holds, per entity in model order, the object classes, the related,
+list, input, filter and sort types, the entity description of #1513, and the conversion
+functions; `dataservice_config.bal` holds
 `dataserviceConfig`, the page configuration and, with `auth = true`, the authenticator.
 
 The samples below read through streams. With `options.eagerLoading = true`, the client's
@@ -1341,7 +1349,10 @@ The duplicated provider handling uses the same `ballerina/http` listener auth ha
 ## Risks and assumptions
 
 - **Large integers.** `Int` values beyond 32 bits break GraphQL's specification of `Int`, and
-  lose precision beyond 2^53 in JavaScript clients.
+  lose precision beyond 2^53 in JavaScript clients. For a key, that can change which record a
+  write reaches: a client that reads the key `9007199254740993` as `9007199254740992` and sends it
+  back updates or deletes the record with the rounded key, if one exists. A client of a model with
+  such keys must parse JSON numbers without loss, such as with a BigInt-aware parser.
 - **Decimal literals** in a document lose their scale and precision; clients must send decimals
   as variables.
 - **Authentication answers `400`,** not `401`, without `WWW-Authenticate`, as `ballerina/graphql`
