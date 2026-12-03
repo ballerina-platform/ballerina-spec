@@ -3,7 +3,7 @@
 - Author: @niveathika
 - Reviewers: 
 - Created: 2026-09-18
-- Updated: 2026-11-01
+- Updated: 2026-12-03
 - Issue: [#1503](https://github.com/ballerina-platform/ballerina-spec/issues/1503)
 - Status: Draft
 
@@ -256,7 +256,10 @@ source after `generate`.
 `[[tool.persist]]`, and writes the client into the source tree for the user to own. With
 `--dataservice`, it also writes the data service into the default module, from the model's
 annotations. The service is then the user's code like the client: it is not regenerated on
-build, can be edited, and is replaced if `generate` runs again. The same restrictions as
+build, can be edited, and is replaced if `generate` runs again. `generate` reads no
+`options.dataservice`, so it uses the default of every option: `basePath` is the protocol's
+default, `auth` is `false` and `introspection` is `true`. Changing them means editing the
+generated source. The same restrictions as
 `add --dataservice` apply: `--module`, `--model` and `--with-init-params` cannot be combined
 with it. Without `--dataservice`, an annotated model generates only the client, and the tool
 says that `--dataservice` would also generate a service.
@@ -432,16 +435,15 @@ and does nothing in any other source.
 | Each scope is non-empty and has no whitespace | compiler plugin | error |
 | `scopes` names only actions in `operations` | compiler plugin | error |
 | `operations` and `scopes` are written inline, not through a constant | compiler plugin | error |
+| Each scope is a string literal | persist tool | error |
 | An annotated entity has no unsupported data types | persist tool | error |
-| An annotated entity's key fields avoid the names the protocol's generated code uses | persist tool | error |
+| An annotated entity's key fields avoid the names its protocol proposal reserves; see [Reserved key names](#types) | persist tool | error |
 | No two annotated entities have the same collection name | persist tool | error |
 | At least one entity is annotated | persist tool | error |
 | `scopes` is set only when `options.dataservice.auth` is `true` | persist tool | warning |
-| For `graphql`: at least one annotated entity allows `read`, since a GraphQL schema needs a query field | persist tool | error |
-| For `graphql`: no two entities map to the same root field | persist tool | error |
-| For `graphql`: no exposed field's name starts with `_`, which the GraphQL proposal reserves | persist tool | error |
-| For `graphql`: every exposed entity and field name is a valid GraphQL name | persist tool | error |
-| For `graphql`: no entity or enum has the name of a type that the GraphQL service generates or its library defines | persist tool | error |
+
+A protocol proposal adds the persist tool checks that only its protocol needs, such as the
+naming rules of GraphQL, and gives their messages.
 
 The persist tool reads the annotation from the model's syntax tree, not from compiled values.
 `operations` is a list literal whose members are `Operation` members, such as
@@ -481,13 +483,9 @@ their position in the model; their diagnostic codes are left to the implementati
 | An empty scope or one with whitespace, counting an escape such as `\t` | error | `invalid scope '<value>' in the @dataservice:Expose annotation of the entity '<Entity>'. A scope must be a non-empty string without whitespace.` |
 | Scopes for an action that is not enabled | error | `the @dataservice:Expose annotation of the entity '<Entity>' sets scopes for '<action>', which is not in 'operations'. Add it to 'operations', or remove its scopes.` |
 | `operations` or `scopes` not written inline, such as a constant | error | `'<operations|scopes>' in the @dataservice:Expose annotation of the entity '<Entity>' must list its values inline. Replace '<value>' with the values it stands for.` |
+| A scope that is not a string literal | error | `the scope '<value>' in the @dataservice:Expose annotation of the entity '<Entity>' is not a string literal. Write the scope as a string literal.` |
 | `scopes` set while `options.dataservice.auth` is not `true` | warning | `the @dataservice:Expose annotation of the entity '<Entity>' sets scopes, but 'options.dataservice.auth' is not true. Set it to true, or remove the scopes.` |
 | Annotations without `options.dataservice` | warning | `the model has @dataservice:Expose annotations, but no data service is generated. Set 'options.dataservice.protocol' in the [[tool.persist]] entry to generate one.` |
-| `protocol = "graphql"` and no exposed entity allows `read` | error | `a GraphQL data service needs at least one entity that allows 'read'. Add dataservice:READ to the 'operations' of an entity.` |
-| `protocol = "graphql"` and two root fields with one name | error | `the entities '<Entity>' and '<Entity>' map to the same GraphQL field '<field>'. Rename one of them, or remove its @dataservice:Expose annotation.` |
-| `protocol = "graphql"` and a field whose name starts with `_` | error | `the field '<field>' of the entity '<Entity>' starts with '_', which the GraphQL data service reserves. Rename the field, or mark it @dataservice:Internal.` |
-| `protocol = "graphql"` and a name that is not a GraphQL name | error | `the name '<name>' of the entity '<Entity>' is not a valid GraphQL name. Rename it, or mark the field @dataservice:Internal.` |
-| `protocol = "graphql"` and a type name clash | error | `the type '<name>' clashes with a type of the GraphQL data service. Rename it.` |
 | `pull` skips an entity | warning | `the table '<table>' has an unsupported data type, so its entity '<Entity>' is not exposed.` |
 | `generate` without `--dataservice` on an annotated model | info | `the model has @dataservice:Expose annotations. Use the '--dataservice' option to also generate a data service.` |
 | `add --dataservice` succeeds | info | The next steps ``2. Add the @dataservice:Expose annotation to each entity to expose.`` and ``3. Execute `bal build` to generate the persist client and the <PROTOCOL> data service during package build.`` |
@@ -496,6 +494,9 @@ their position in the model; their diagnostic codes are left to the implementati
 | `pull` skips an entity with a reserved key name | warning | `the key field '<field>' of the table '<table>' uses a name reserved by the data service, so its entity '<Entity>' is not exposed.` |
 | `pull` skips an entity whose collection is taken | warning | `the entity '<Entity>' of the table '<table>' maps to the collection '<collection>' of the entity '<Entity>', so it is not exposed.` |
 | `--expose-tables` names no table | error | `'--expose-tables' names no table. Give the tables to expose, separated by commas.` |
+| `--expose-tables` without `--dataservice`, when the entry enables no data service | error | `the '--expose-tables' option requires the '--dataservice' option.` |
+| `--expose-tables` names a table that was not pulled | error | `the table '<table>' in '--expose-tables' is not a pulled table.` |
+| `--expose-tables` names a table with an unsupported data type | error | `the table '<table>' in '--expose-tables' has an unsupported data type, so its entity '<Entity>' cannot be exposed.` |
 | `--expose-tables` names a table with a reserved key name | error | `the table '<table>' in '--expose-tables' has the key field '<field>', whose name the data service reserves, so its entity '<Entity>' cannot be exposed.` |
 | `--expose-tables` names two tables with one collection | error | `the table '<table>' in '--expose-tables' maps to the collection '<collection>' of the table '<table>'. Expose only one of them.` |
 | `pull` skips an entity that would generate the type of another pulled entity | warning | `the entity '<Entity>' of the table '<table>' would generate the type '<Type>', which is the entity of the table '<table>', so it is not exposed.` |
@@ -618,6 +619,11 @@ namespace with the user's own code; see [Generated code](#generated-code).
   unannotated; it selects entities before their relations are resolved, so it compares every type
   the protocol can generate for an entity. Each protocol proposal lists its types and when each
   is generated.
+- **Reserved key names:** a key field becomes a parameter of the generated operations that take a
+  key, so it cannot have the name of a parameter or variable of the generated code. Those names
+  depend on the protocol's generated code, so each protocol proposal lists them. The persist tool
+  rejects an annotated entity with such a key field, and `pull` leaves it unannotated, with the
+  messages in [Messages](#messages).
 
 #### Results
 
@@ -1197,8 +1203,11 @@ pageSize = 50
 - **One table:** the settings are grouped under `[dataserviceConfig]`, so their names need no
   prefix and do not clash with the database configuration, which already declares `port` in
   the same module.
-- **Defaults:** every field has a default, so the service runs without any `Config.toml` entry,
-  unlike the database settings. A field left out of the table keeps its default.
+- **Defaults:** without auth, every field has a default, so the service runs without any
+  `Config.toml` entry, unlike the database settings. A field left out of the table keeps its
+  default. With `auth = true`, `dataserviceConfig` has the protocol library's auth configuration
+  type and no default, such as `configurable dsHttp:AuthConfig dataserviceConfig = ?;`, so
+  `Config.toml` must set it; see [Auth](#auth).
 - **Misspelled names:** the record is closed, so an unknown field, such as `pagesize`, stops the
   program at startup.
 - **Per protocol:** every protocol uses these field names. The values shown are the HTTP
