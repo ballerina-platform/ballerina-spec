@@ -245,8 +245,9 @@ public type EmployeePayload record {|
 |};
 ```
 
-When `<Entity>InsertPayload` would have the same fields as `<Entity>Payload`, as for an entity
-whose `Insert` type is an alias of the entity, it is generated as an alias,
+When persist's `<Entity>Insert` is an alias of `<Entity>`, because no key is generated, and no
+field has a field rule, `<Entity>InsertPayload` has the fields of `<Entity>Payload` and is
+generated as its alias,
 `public type DocumentInsertPayload DocumentPayload;`, and the OpenAPI definition shows one schema
 for both.
 
