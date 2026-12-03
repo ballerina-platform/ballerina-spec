@@ -104,7 +104,7 @@ For an entity `Employee` whose collection name is `employees`, with key `id`:
 | Get one | `read` | `GET /api/employees/{id}`, optionally with `fields` | `200`, `Employee` |
 | Get related, to-one | `read` | `GET /api/employees/{id}/department`, optionally with `fields` | `200`, `Department` |
 | Get related, to-many | `read` | `GET /api/departments/{id}/employees` with the query parameters | `200`, `{"items": [Employee, ...], "hasMore": false}` |
-| Create one | `create` | `POST /api/employees` with an `EmployeeInsert` object | `201`, `Location: /api/employees/{id}`, the created `Employee`; no body when the caller may not read it |
+| Create one | `create` | `POST /api/employees` with an `EmployeeInsert` object | `201`, `Location: /api/employees/{id}`, the created `Employee`; no body when the caller may not read it; no `Location` when the entity does not allow `read` |
 | Create many | `create` | `POST /api/employees` with an array of `EmployeeInsert` | `201`, `{"items": [Employee, ...], "hasMore": false}`; no body when the caller may not read them |
 | Patch one | `update` | `PATCH /api/employees/{id}` with an `EmployeeUpdate` object | `200`, the updated `Employee`; `204` when the entity does not allow `read`, the caller may not read it, or the update cannot be read back |
 | Delete one | `delete` | `DELETE /api/employees/{id}` | `200`, the deleted `Employee`; `204` when the entity does not allow `read` or the caller may not read it |
@@ -116,7 +116,9 @@ For an entity `Employee` whose collection name is `employees`, with key `id`:
   transaction, so a batch with one failing record creates none. On H2 with
   `ballerinax/persist.sql` 1.7.4, a batch with a duplicate key in the middle saved the other
   records without a transaction, and saved none inside a Ballerina `transaction`.
-- **Create many has no `Location` header**, because it creates several resources.
+- **Create many has no `Location` header**, because it creates several resources. Nor has create
+  one of an entity without `read`, because no get one exists for the header to name; it still
+  returns the created record, as #1503 defines.
 - **Create many takes at most `dataserviceConfig.maxPageSize` records.** A larger array is
   answered with `400` and `INVALID_INPUT`.
 - **Patch is partial.** Fields left out of the body are not changed. A field set to `null` is
@@ -274,7 +276,7 @@ The field rules of #1503 shape the wire types:
 
 | Rule | `<Entity>Payload` | `<Entity>InsertPayload` | `<Entity>UpdatePayload` |
 |---|---|---|---|
-| `ReadOnly` | Holds the field | Holds the field as optional, and the service ignores its value | Holds the field as optional, and the service ignores its value |
+| `ReadOnly` | Holds the field | Holds the field as optional, without its constraint annotations, and the service ignores its value | Holds the field as optional, without its constraint annotations, and the service ignores its value |
 | `Immutable` | Holds the field | Holds the field | Does not hold the field |
 | `Internal` | Does not hold the field | Does not hold the field | Does not hold the field |
 
