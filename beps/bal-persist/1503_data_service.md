@@ -1087,10 +1087,11 @@ generated only when `options.dataservice.auth` is `true`:
   `projectAssignments:create`.
 - **Authentication only:** an empty list, as in `read: []`, requires an authenticated caller
   and no scope.
-- **Create, patch and delete results:** with `auth = true`, create, patch and delete return the
-  record only when the caller is also allowed to read the entity. The service checks the caller against the
-  `read` scopes when the request runs, and returns no record when the caller is not allowed to
-  read.
+- **Create, patch and delete results:** with `auth = true` and `read` allowed, create, patch
+  and delete return the record only when the caller is also allowed to read the entity. The
+  service checks the caller against the `read` scopes when the request runs, and returns no
+  record when the caller is not allowed to read. Without `read`, create returns the record to
+  its creator and patch and delete return none, as [Results](#results) says.
 - **Get related** and **a relation in `fields`** require the entity's own `read` scopes, like
   every read of the entity, and the caller must also be allowed to read the related entity. The
   service checks the caller against the related entity's `read` scopes when the request runs,
@@ -1109,8 +1110,9 @@ type Employee record {| ... |};
 ```
 
 Scopes are per action, not per operation, for the same reason as actions: a scope is a
-capability, and every operation of an action uses the same capability. Create, patch and delete
-return the record only to a caller who is also allowed to read the entity; see [Results](#results).
+capability, and every operation of an action uses the same capability. When the entity allows
+`read`, create, patch and delete return the record only to a caller who is also allowed to read
+it; see [Results](#results).
 
 ### Constraints
 
