@@ -3,7 +3,7 @@
 - Author: @niveathika
 - Reviewers: 
 - Created: 2026-10-07
-- Updated: 2026-11-01
+- Updated: 2026-12-03
 - Issue: [#1513](https://github.com/ballerina-platform/ballerina-spec/issues/1513)
 - Status: Draft
 
@@ -171,7 +171,9 @@ request for it on its own:
   `tooMany`, `value` and `values`. The persist tool reports such a key as an error, as #1503
   gives.
 - **Reserved names:** path segments starting with `$`, such as `$count`, are reserved for later
-  query and metadata operations, and are not used for anything else.
+  query and metadata operations, and are not used for anything else. Until such a resource is
+  added, a string key that starts with `$` is a key like any other; the proposal that adds one
+  defines how such a key is still reached.
 
 ### Types and JSON
 
@@ -242,6 +244,11 @@ public type EmployeePayload record {|
     int departmentId;
 |};
 ```
+
+When `<Entity>InsertPayload` would have the same fields as `<Entity>Payload`, as for an entity
+whose `Insert` type is an alias of the entity, it is generated as an alias,
+`public type DocumentInsertPayload DocumentPayload;`, and the OpenAPI definition shows one schema
+for both.
 
 The `<Entity>List` envelope and the status code records of such an entity hold the wire type.
 The generated functions `transform<Entity>ToPayload`, `transformPayloadTo<Entity>Insert` and
@@ -575,8 +582,8 @@ isolated service class DataserviceAuthInterceptor {
 - **Required providers:** with `auth = true`, `dataserviceConfig` is a `dsHttp:AuthConfig`,
   whose `serviceConfig.auth` is required without a default, so the program does not start when
   `Config.toml` does not set it. An empty list also stops it at
-  startup, through the module-level `check` on creating `dsHttp:Authenticator`, with the
-  message `The configurable value 'dataserviceConfig.serviceConfig.auth' must hold at least one authentication provider.`
+  startup, through the `check` on creating `dsHttp:Authenticator` in the service's `init`, with
+  the message `The configurable value 'dataserviceConfig.serviceConfig.auth' must hold at least one authentication provider.`
 - **Responses:** `authorize` answers a missing or invalid credential with `401` and
   `UNAUTHENTICATED`, and a caller without a scope of the operation with `403` and `FORBIDDEN`,
   with the messages #1503 gives.
@@ -592,8 +599,9 @@ isolated service class DataserviceAuthInterceptor {
   the entity's collection. With `auth = true`, a resource that reads a relation takes the
   `http:RequestContext` and calls `dsHttp:checkRelationScopes` before reading, as #1503
   defines. It checks the caller that `authorize` kept
-  against the related entity's `read` scopes and returns `Forbidden`, with `FORBIDDEN`, when
-  none matches. A caller is checked once per request, so no credential is checked twice:
+  against the related entity's `read` scopes, as `dsHttp:hasScope` does, so an empty list
+  falls back to the deciding provider's `scopes`, and a provider that sets none admits any
+  authenticated caller. It returns `Forbidden`, with `FORBIDDEN`, when none matches. A caller is checked once per request, so no credential is checked twice:
 
   ```ballerina
   dsHttp:Forbidden? forbidden = dsHttp:checkRelationScopes(ctx, "Employee", "department",
@@ -605,8 +613,8 @@ isolated service class DataserviceAuthInterceptor {
 
 - **Create, patch and delete results:** with `auth = true` and `read` allowed, create, patch and
   delete call `dsHttp:hasScope` with the entity's `read` scopes, as #1503 defines, which returns
-  `true` when the caller holds one of them, or, for an empty list, the deciding provider's
-  `scopes`. Without one, create answers `201` with no body, as `http:Created`, keeping the
+  `true` when the caller holds one of them, or, for an empty list, one of the deciding
+  provider's `scopes`, and always when that provider sets none either. Without one, create answers `201` with no body, as `http:Created`, keeping the
   `Location` header of a single record, and patch and delete answer `204` and, for an empty
   patch, do not read:
 
@@ -631,9 +639,9 @@ url = "https://idp.example.com/jwks"
 
 The constraints of the model, kept in the generated types, are checked by `ballerina/http`'s
 payload validation, which answers a value that breaks one with `400` and `INVALID_INPUT`.
-Wire types copy the model's constraint annotations. A wire type holds dates, times and `byte[]`
-values as strings, so the service checks the constraints on those fields on the converted
-record, and answers a failure with `400`, `INVALID_INPUT` and the message #1503 gives,
+Wire types copy the model's constraint annotations, except on date, time and `byte[]` fields. A
+wire type holds those values as strings, so the service checks their constraints on the
+converted record, and answers a failure with `400`, `INVALID_INPUT` and the message #1503 gives,
 `The field '<field>' of the entity '<Entity>' breaks its '<constraint>' constraint.`
 
 ### OpenAPI definition
@@ -677,7 +685,7 @@ Swagger UI:
 | Port | `port` of `[dataserviceConfig]` in `Config.toml` | `9090` |
 | Page size when `size` is not given | `pageSize` of `[dataserviceConfig]` | `100` |
 | Largest page size | `maxPageSize` of `[dataserviceConfig]` | `1000` |
-| Other listener settings, such as TLS and timeouts | `listenerConfig` of `[dataserviceConfig]` | `ballerina/http`'s defaults |
+| Other listener settings, such as TLS, timeouts and the largest request body (`requestLimits.maxEntityBodySize`) | `listenerConfig` of `[dataserviceConfig]` | `ballerina/http`'s defaults |
 | CORS | `cors` of `[dataserviceConfig.serviceConfig]` | no cross-origin requests |
 | Authentication providers | `auth` of `[dataserviceConfig.serviceConfig]` | none: required when `auth` is `true`, and not declared otherwise |
 
@@ -839,8 +847,9 @@ public type EmployeeListCreated record {|
 - **Header:** each generated file starts with the header of persist's generated files, stating
   that the file is generated and must not be edited. A service written by
   `bal persist generate` has the same header without the instruction not to edit it.
-- **Order:** `dataservice.bal` holds the client and the listener, then one service with the
-  resources of each exposed entity in model order. Within an entity, the order is get many, get
+- **Order:** `dataservice.bal` holds the listener, with `auth = true` `dataserviceScopes`, then
+  one service, which holds the client, with the resources of each exposed entity in model order,
+  and with `auth = true` the interceptor classes. Within an entity, the order is get many, get
   one, get related (in model order of the relation fields), create, patch and delete.
   `dataservice_types.bal` holds, per entity in model order, the wire types, the `<Entity>List`
   envelope, the filter and partial types, the entity description that
@@ -946,6 +955,11 @@ public type EmployeeListCreated record {|
 - **Interceptors in the service's package.** The interceptor classes are generated rather than
   shared until the OpenAPI definition maps an interceptor class from another package
   ([ballerina-library#9633](https://github.com/ballerina-platform/ballerina-library/issues/9633)).
+- **No security schemes in the OpenAPI definition.** Auth is checked by an interceptor, which
+  the OpenAPI generator does not see, so with `auth = true` the definition lists `401` and `403`
+  but no `securitySchemes`, and a client generated from it does not know which credentials to
+  send. This holds until auth is declarative
+  ([ballerina-library#9632](https://github.com/ballerina-platform/ballerina-library/issues/9632)).
 - **Lost updates.** As in #1503, there is no `ETag` or `If-Match`, so concurrent `PATCH`
   requests on one record can overwrite each other.
 
